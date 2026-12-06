@@ -867,6 +867,10 @@ day-of-week`, with lists, ranges, steps, month and weekday names, and `@hourly`,
 live in `schedules.json` in the data directory; the history is rows in `wrapper.db`. A slot is claimed
 by a unique key, so it never fires twice, across restarts or across two processes on one data dir. A
 slot that passed while Claudio was not running is **skipped, not run late**, and the history says so.
+A scheduled chat refused a place to run (the run slots full, memory short) waits up to 30 minutes for
+one without holding the scheduler: the tick hands the wait off and goes on judging the other
+schedules' slots, and the waiting schedule counts as still running for its own `overlap` meanwhile.
+A "run now" waits for its place before it answers.
 
 **Overlap.** A slot that fires while the schedule's last run is still going (its chat `working` or
 waiting on a person, its orchestration `running`) follows the schedule's `overlap`: `parallel`
