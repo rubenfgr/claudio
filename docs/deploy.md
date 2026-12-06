@@ -190,6 +190,9 @@ proxy_set_header Connection "upgrade";
 proxy_read_timeout 1h;
 ```
 
+Both services log through Docker's `json-file` driver with `max-size: 10m` and `max-file: 3`: Docker's
+default keeps a container's whole log. With `docker run`, pass the same as `--log-opt`.
+
 ### The host allowlist, and why a proxy has to be told about it
 
 Claudio refuses a request whose `Host` is neither loopback nor named in `CLAUDIO_ALLOWED_HOSTS`,
