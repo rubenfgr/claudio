@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { CLAUDIO_MCP_OWNER_TOOL_NAMES, CLAUDIO_MCP_READ_TOOLS, CLAUDIO_MCP_READ_TOOL_NAMES, CLAUDIO_MCP_WRITE_TOOL_NAMES } from '../src/names.ts';
 import { createClient } from '../src/client.ts';
 import { createServer, internalError } from '../src/server.ts';
-import { TOOLS } from '../src/tools.ts';
+import { TOOLS, seg } from '../src/tools.ts';
 import { WRITE_TOOLS } from '../src/write-tools.ts';
 import { injectFetch, seed, type SeenRequest, type Seeded } from './fixture.ts';
 
@@ -155,6 +155,28 @@ test('a guarded API says what is missing, and a wrong wrapper is named', async (
     },
   });
   await assert.rejects(down.get('/projects'), /could not reach http:\/\/wrong\.test:1\/api: ECONNREFUSED/);
+});
+
+test('an id that is a dot segment never reaches another route: the call is refused and nothing is sent', async () => {
+  const before = s.seen.length;
+  const calls: Array<[string, Record<string, unknown>]> = [
+    // Resolved by `URL`, these asked for `/orchestrations/`, `/api/` and `/api/permissions`
+    ['get_orchestration', { orchestrationId: '.' }],
+    ['get_orchestration', { orchestrationId: '..' }],
+    ['get_chat', { chatId: '..' }],
+    ['retry_orchestration_task', { orchestrationId: s.orchestration.id, taskId: '..' }],
+  ];
+  for (const [name, args] of calls) {
+    const result = await s.call(name, args);
+    assert.equal(result.isError, true, `${name}: ${result.text.slice(0, 200)}`);
+    assert.match(result.text, /is not an id/, name);
+  }
+  assert.deepEqual(s.seen.slice(before).map((r) => `${r.method} ${new URL(r.url).pathname}`), []);
+});
+
+test('an empty id is refused where the path is built, so a tool without a minLength cannot ask for `/chats/`', () => {
+  assert.throws(() => seg(''), /is not an id/);
+  assert.equal(seg('chat-1'), 'chat-1');
 });
 
 test('packages/mcp/src holds no default URL or port', () => {
