@@ -1,6 +1,6 @@
 ---
 created_at: 2026-10-09T10:00:00Z
-updated_at: 2026-12-15T16:00:00Z
+updated_at: 2026-12-16T12:00:00Z
 tags:
     - security
     - secrets
@@ -71,6 +71,18 @@ setup are kept ([the plan](plans/in-app-setup.md), [setup.md](setup.md)), as bui
 - **Remote access** is tailnet-only (`tailscale serve`, never Funnel), and refuses to open while the
   auth mode is `none` ([tunnel.md](tunnel.md)). The host allowlist is in
   [deploy.md](deploy.md#the-host-allowlist-and-why-a-proxy-has-to-be-told-about-it).
+
+## The data directory
+
+The data directory holds transcripts, the audit log and the rest of Claudio's state, so only the
+user that runs Claudio may enter it. When Claudio creates the directory it is made 700, and when it
+creates `wrapper.db` the database is made 600, with its `-wal` and `-shm` (SQLite gives them the
+database's mode). That happens only on creation, never on a later start: a directory or database
+that already exists keeps the mode its owner or operator gave it, so group access set on purpose
+survives, and a volume owned by another user (Helm's `fsGroup` leaves the root of the volume to root)
+never meets a `chmod` that would fail with EPERM on every start. If the `chmod` of a new path fails
+anyway, the start goes on and logs one line saying so. The workspace is the person's own files and
+is left as their umask makes them.
 
 ## The secret vault
 
