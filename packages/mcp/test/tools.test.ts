@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { CLAUDIO_MCP_OWNER_TOOL_NAMES, CLAUDIO_MCP_READ_TOOLS, CLAUDIO_MCP_READ_TOOL_NAMES, CLAUDIO_MCP_WRITE_TOOL_NAMES } from '../src/names.ts';
 import { createClient } from '../src/client.ts';
 import { createServer, internalError } from '../src/server.ts';
-import { TOOLS } from '../src/tools.ts';
+import { TOOLS, seg } from '../src/tools.ts';
 import { WRITE_TOOLS } from '../src/write-tools.ts';
 import { injectFetch, seed, type SeenRequest, type Seeded } from './fixture.ts';
 
@@ -172,6 +172,11 @@ test('an id that is a dot segment never reaches another route: the call is refus
     assert.match(result.text, /is not an id/, name);
   }
   assert.deepEqual(s.seen.slice(before).map((r) => `${r.method} ${new URL(r.url).pathname}`), []);
+});
+
+test('an empty id is refused where the path is built, so a tool without a minLength cannot ask for `/chats/`', () => {
+  assert.throws(() => seg(''), /is not an id/);
+  assert.equal(seg('chat-1'), 'chat-1');
 });
 
 test('packages/mcp/src holds no default URL or port', () => {
