@@ -1,6 +1,6 @@
 ---
 created_at: 2026-10-17T12:00:00Z
-updated_at: 2026-12-01T12:00:00Z
+updated_at: 2026-12-16T12:00:00Z
 tags:
     - rest-api
     - api
@@ -97,8 +97,9 @@ or an answer; every write, and reading a sign-in, is refused to a chat's token. 
 Authentication is off by default (`mode: none`), which is what a local install on loopback wants.
 With `token` every route needs `Authorization: Bearer …`; with `oidc` it needs a JWT the issuer's
 JWKS validates (`aud` and `exp` are checked). `GET /api/health` stays open, `/docs` does not, and
-only the six GETs a browser makes without headers — `/events`, `/chats/:id/stream`,
-`/uploads/:id/content`, `/chats/:id/export`, `/projects/:id/export` and `/eval-runs/:runId/export` — also accept the credential
+only the seven GETs a browser makes without headers — `/events`, `/chats/:id/stream`,
+`/uploads/:id/content`, `/chats/:id/export`, `/projects/:id/export`, `/eval-runs/:runId/export` and
+`/projects/:id/lessons/export` — also accept the credential
 as `?token=`. Only the SHA-256 of a token is stored; the token itself exists once, in the answer
 that created it. Lost it? `CLAUDIO_AUTH_TOKEN` with `CLAUDIO_AUTH_TOKEN_RESET=1` replaces it on the
 next start, audited with actor `env` (see [Securing it](securing.md)).
@@ -966,7 +967,7 @@ project's Memory module on.
 | POST | `/memory-proposals/:proposalId/approve` | Approve a proposal, optionally with edited `text` (and, for a `rule` target, another `file`), and write it to its target: `CLAUDE.md`, a memory file, the journal, or a path-scoped rule in `.claude/rules/<file>` (new, appended when its paths are the same, 409 when they differ); a chat's token gets 403 |
 | POST | `/memory-proposals/:proposalId/reject` | Reject a proposal, with an optional `reason`; nothing is written; a chat's token gets 403 |
 | GET | `/projects/:id/lessons?status=` | A project's lessons (`active` by default, or `proposed`, `retired`, `rejected`, `superseded`, `all`) and what a run is handed now (`handed`) |
-| GET | `/projects/:id/lessons/export` | Every lesson of the project, any status, as a JSON download; nothing reads lessons back in |
+| GET | `/projects/:id/lessons/export` | Every lesson of the project, any status, as a JSON download (accepts `?token=`); nothing reads lessons back in |
 | GET | `/projects/:id/lessons/jobs?limit=` | The project's lesson mining jobs, newest first (20 by default, 100 at most) |
 | GET | `/lessons/global?status=` | Global lessons, with what a chat outside any project is handed |
 | GET | `/lessons/settings` | The global lesson settings (`lessons.json`) |
