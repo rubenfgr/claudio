@@ -69,7 +69,13 @@ test('with no windowed list, the end is written by hand, at once or gliding', ()
   assert.deepEqual(el.writes, ['scrollTop 1400', 'scrollTo 1400 smooth']);
 });
 
-test('jumping to the latest message at motion level off moves there at once, without a glide', () => {
+test('jumping to the latest message at motion level off moves there at once, without a glide', (t) => {
+  // Registered first: a failed assertion must not leave level off and the stubs to the rest of the file
+  t.after(() => {
+    setMotionPreference('full');
+    Reflect.deleteProperty(globalThis, 'window');
+    Reflect.deleteProperty(globalThis, 'document');
+  });
   // The system asks for nothing here: the level is the one chosen in Appearance
   Object.assign(globalThis, {
     window: { matchMedia: () => ({ matches: false }) },
@@ -93,5 +99,4 @@ test('jumping to the latest message at motion level off moves there at once, wit
   el.writes.length = 0;
   jump();
   assert.deepEqual(el.writes, ['scrollTop 1400']);
-  setMotionPreference('full');
 });
