@@ -144,6 +144,27 @@ test('a chat let go while its guard was still arming is not failed by the server
   }
 });
 
+test('a protocol failure reported after a chat was let go does not fail it nor orphan its CLI', async () => {
+  const config = parkedConfig();
+  const before = server(config);
+  try {
+    const chat = before.runs.start({ prompt: 'first', cwd: config.workspaceDir });
+    const parked = before.runs.parked.held()[0] as ParkedProcess;
+    const cli = await until(() => parked.cli(), (c) => c !== null, 'the CLI pid');
+    before.runs.detachParked();
+    // What a guard-missing check that was already in flight reaches after the shutdown let go
+    const internals = before.runs as unknown as { failProtocol(chat: unknown, message: string): void; chats: Map<string, unknown> };
+    internals.failProtocol(internals.chats.get(chat.id), 'guard-missing: a tool call ran without a guard marker');
+    assert.equal(before.runs.get(chat.id)?.error, null);
+    assert.equal(before.runs.get(chat.id)?.executions[0]?.outcome, null, 'the execution stays open for the next server');
+    assert.equal(processEntry(cli?.pid ?? 0)?.started, cli?.started, 'the CLI still runs');
+  } finally {
+    await before.runs.parked.reap();
+    await before.runs.stopAll(500);
+    before.db.close();
+  }
+});
+
 test('a turn that ended while no server was there is read from the replay: the adopter finds the chat idle with its result', async () => {
   const config = parkedConfig();
   const before = server(config);

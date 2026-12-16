@@ -3292,7 +3292,7 @@ export class ChatManager extends EventEmitter {
     });
     void Promise.race([settled, patience]).then(() => {
       clearTimeout(timer);
-      if (chat.endedAt) return;
+      if (chat.endedAt || this.isDetached(chat)) return;
       if (chat.opts.guards?.interactive) {
         chat.push({ kind: 'notice', text: `Guards not running: ${why}. The chat was stopped; send your next message again to continue.` });
         this.stop(chat.id);
@@ -3302,6 +3302,9 @@ export class ChatManager extends EventEmitter {
 
   /** A fault in what the agent said about itself: the execution fails with the reason, and nothing carries on beside it. */
   private failProtocol(chat: LiveChat, message: string): void {
+    // A detached process can no longer be killed from here, so failing the chat would only orphan the
+    // CLI and keep the next server from adopting it
+    if (this.isDetached(chat)) return;
     chat.error = message;
     this.finalize(chat, 'failed');
     chat.proc?.kill('SIGTERM');
@@ -3378,6 +3381,11 @@ export class ChatManager extends EventEmitter {
     chat.setStatus('stopped');
     // Written with the execution still open: `endedAt` null and `turnOpen` true are what restore reads
     this.persist(chat);
+  }
+
+  /** The chat's CLI was let go at shutdown: it is the next server's, and nothing here may end it */
+  private isDetached(chat: LiveChat): boolean {
+    return chat.proc instanceof ParkedProcess && chat.proc.detached;
   }
 
   /** Disarms everything that would act on the chat's process later on */
