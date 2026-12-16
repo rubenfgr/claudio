@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path';
-import type { AppSettingValues, PermissionMode, ServerProfile } from '@claudio/shared';
+import { PERMISSION_MODES, type AppSettingValues, type PermissionMode, type ServerProfile } from '@claudio/shared';
 
 /**
  * What the environment may say about the guard. Read here with everything else the environment
@@ -359,6 +359,26 @@ function retentionFromEnv(value: string | undefined): number {
   return days;
 }
 
+/** The most `claude` processes at once that the environment or the UI may ask for */
+export const MAX_CONCURRENT_RUNS = 64;
+
+/** Checked here because `Number()` of a typo is `NaN`, and a run limit of `NaN` limits nothing */
+function concurrentRunsFromEnv(value: string | undefined): number {
+  if (!isSet(value)) return DEFAULT_APP_SETTINGS.maxConcurrentRuns;
+  const runs = Number(value.trim());
+  if (!Number.isInteger(runs) || runs < 1 || runs > MAX_CONCURRENT_RUNS) throw new Error(`CLAUDIO_MAX_CONCURRENT_RUNS: '${value}' is not a whole number from 1 to ${String(MAX_CONCURRENT_RUNS)}`);
+  return runs;
+}
+
+function permissionModeFromEnv(value: string | undefined): PermissionMode {
+  if (!isSet(value)) return DEFAULT_APP_SETTINGS.defaultPermissionMode;
+  const given = value.trim();
+  // The CLI still takes `default`, its older name for `manual`: a deploy that uses it keeps starting
+  const mode = PERMISSION_MODES.find((known) => known === (given === 'default' ? 'manual' : given));
+  if (!mode) throw new Error(`CLAUDIO_DEFAULT_PERMISSION_MODE: '${value}' is not one of ${PERMISSION_MODES.join(', ')}`);
+  return mode;
+}
+
 /** The longest an OpenAI client's tool call may be held: a day, past which nobody is coming back */
 export const MAX_OPENAI_TOOL_CALL_TIMEOUT_MINUTES = 1440;
 
@@ -440,6 +460,21 @@ export function ensureProviderHomes(env: NodeJS.ProcessEnv, dataDir: string): st
   return homes;
 }
 
+/**
+ * Closes a path of Claudio's state to the group and everyone else (it holds transcripts), but only
+ * when Claudio has just created it: the usual umask leaves new ones readable by any user of the
+ * machine. A path that already existed keeps the mode its owner or operator gave it, so group access
+ * set on purpose survives, and a volume owned by another user (Helm's fsGroup) never meets a chmod
+ * that cannot work. A failure is reported rather than stopping the start.
+ */
+export function closeToOthers(path: string, mode: number): void {
+  try {
+    chmodSync(path, mode);
+  } catch (err) {
+    console.warn(`${path} stays open to other users of this machine: ${(err as Error).message}`);
+  }
+}
+
 /** The data directory `loadConfig` uses, computed without creating or reading anything: the server locks it first */
 export function dataDirFrom(env: NodeJS.ProcessEnv = process.env): string {
   return resolve(env.CLAUDIO_DATA_DIR ?? join(baseDir(), 'data'));
@@ -453,9 +488,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CoreConfig {
     : join(homedir(), '.claude.json');
   const workspaceDir = resolve(env.CLAUDIO_WORKSPACE_DIR ?? join(baseDir(), 'workspace'));
   const dataDir = dataDirFrom(env);
+  const createdDataDir = !existsSync(dataDir);
   for (const dir of [workspaceDir, dataDir]) {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   }
+  if (createdDataDir) closeToOthers(dataDir, 0o700);
   ensureProviderHomes(env, dataDir);
   const parked = parkedFromEnv(env);
   return {
@@ -476,11 +513,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CoreConfig {
     projectsDir: join(configDir, 'projects'),
     workspaceDir,
     dataDir,
-    defaultPermissionMode: isSet(env.CLAUDIO_DEFAULT_PERMISSION_MODE) ? (env.CLAUDIO_DEFAULT_PERMISSION_MODE.trim() as PermissionMode) : DEFAULT_APP_SETTINGS.defaultPermissionMode,
+    defaultPermissionMode: permissionModeFromEnv(env.CLAUDIO_DEFAULT_PERMISSION_MODE),
     setupSeen: setupSeenFromEnv(env) ?? DEFAULT_APP_SETTINGS.setupSeen,
     dailySpendCapUsd: spendCapFromEnv(env.CLAUDIO_DAILY_SPEND_CAP_USD),
     evalsPhase2: isSet(env.CLAUDIO_EVALS_PHASE2) ? parseSeenSwitch('CLAUDIO_EVALS_PHASE2', env.CLAUDIO_EVALS_PHASE2) : DEFAULT_APP_SETTINGS.evalsPhase2,
-    maxConcurrentRuns: isSet(env.CLAUDIO_MAX_CONCURRENT_RUNS) ? Number(env.CLAUDIO_MAX_CONCURRENT_RUNS) : DEFAULT_APP_SETTINGS.maxConcurrentRuns,
+    maxConcurrentRuns: concurrentRunsFromEnv(env.CLAUDIO_MAX_CONCURRENT_RUNS),
     openaiToolCallTimeoutMinutes: toolCallTimeoutFromEnv(env.CLAUDIO_OPENAI_TOOL_CALL_TIMEOUT_MINUTES),
     pushSubject: env.CLAUDIO_PUSH_SUBJECT?.trim() || 'https://github.com/yeyo11/claudio',
     allowedHosts: parseAllowedHosts(env.CLAUDIO_ALLOWED_HOSTS),

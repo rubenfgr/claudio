@@ -56,7 +56,7 @@ event), `--model` (`sonnet` → `claude-sonnet-5`; a full name is kept), `--perm
 `<repo>/.claude/worktrees/<name>` on a branch `worktree-<name>` (or reuses it) and works there, which
 is the `cwd` of its `init`; outside one it says so on stderr and works in place.
 
-**On start:** `{"type":"system","subtype":"init", cwd, model, permissionMode, tools:["Agent","Bash"], mcp_servers:[], claude_code_version, …}`.
+**On start:** `{"type":"system","subtype":"init", cwd, model, permissionMode, tools:["Agent","Bash"], mcp_servers:[], claude_code_version, capabilities:["interrupt_receipt_v1","ask_user_question_unanswered_v1"], …}`.
 No transcript is written to the config directory, unless `CLAUDIO_FAKE_CLI_TRANSCRIPT=1` or the
 scripts file has `"@transcript": true` (read when the process starts) and `CLAUDE_CONFIG_DIR` is set:
 then it appends to `$CLAUDE_CONFIG_DIR/projects/<cwd with every non-alphanumeric as ->/<session>.jsonl`
@@ -102,6 +102,15 @@ inside the orchestrator's own words, hence "contains"). The text is read line by
   structuredPatch, originalFile }`.
 - `skill: <name>` — one `Skill` call (`input: { skill }`), answered `Launching skill: <name>` with
   `tool_use_result: { success: true, commandName }`.
+- `tool: <Name> <json>` — one call of a built-in tool the other steps do not play, its `input` the JSON,
+  answered with the text and the `tool_use_result` the Agent SDK reference types for it:
+  `ToolSearch` (`select:A,B`) with `tool_reference` blocks and `{ matches, query, total_deferred_tools }`,
+  as CLI 2.1.334 answers; `PushNotification` with "Mobile push not sent (Remote Control inactive)." and
+  `{ message, pushSent: false, localSent: false, disabledReason: "no_transport" }`; `ReportFindings` with
+  "N findings reported." and `{ count, level, findings }`; `Monitor` with `{ taskId, timeoutMs }`;
+  `EnterWorktree` (`name`) moves the session into a worktree as `--worktree` does and answers
+  `{ worktreePath, worktreeBranch, message }`, and `ExitWorktree` moves it back and answers `{ action,
+  originalCwd, worktreePath, message }`. Any other name is answered `ok`. Held for `CLAUDIO_FAKE_CLI_READ_MS`.
 - `mcp: <server> <tool> <json>` — one MCP tool call (`name: "mcp__<server>__<tool>"`, `input` the JSON),
   as the CLI makes it: the server is the one the `--mcp-config` file names, started with its `command`,
   `args` and `env` (`${VAR}` expanded from the fake's own environment, as the CLI expands it, so Claudio's
@@ -143,6 +152,21 @@ inside the orchestrator's own words, hence "contains"). The text is read line by
   then a `task_started` (`task_type: "local_bash"`, `is_backgrounded: true`). The command runs for
   real beside the turn, as a child of the fake, and its end is a `task_notification` (`completed`, or
   `failed` when it did not exit 0), whether or not the turn is still running.
+- `cron: in <seconds> | <prompt>` — a one-shot `CronCreate` (`input: { cron, prompt, recurring: false }`,
+  the cron the minute it is due), answered as CLI 2.1.334 answers it (`tool_use_result: { id, humanSchedule,
+  recurring, durable: false, nextFireAt }`, ids `c0ffee01`, `c0ffee02`…). Once it is due and the process is
+  idle it fires as the recording does (`packages/core/test/fixtures/replay/scheduled-turns-stream.jsonl`): no
+  `user` line on the stream, a new `init`, the reply `Fired: <prompt>` and a `result` with no `origin`; the
+  session file gets an `isMeta` user line with the prompt. `cron: <five fields> | <prompt>` is a recurring
+  job, answered without `nextFireAt` and never fired. With `CLAUDE_CODE_DISABLE_CRON=1` the call fails
+  (`No such tool available`), as the CLI has no scheduler then. Jobs live in the process only.
+- `crondelete: <id>` — a `CronDelete` (`tool_use_result: { id }`; an unknown id fails). A message carrying
+  Claudio's cancel request (`call CronDelete with id \`<id>\``, docs/scheduled-turns.md) plays it with no
+  script, then says `Cancelled <id>.`
+- `monitor: <seconds> | <description> | <event>` — a `Monitor` call answered at once; that many seconds
+  later, once idle, its event opens a turn as CLI 2.1.334 does: the session file gets the plain `user`
+  line `<task-notification>…<event>EVENT</event>…` with `origin: { kind: "task-notification", producer:
+  "session-task" }`, and the stream a new `init`, the reply `Saw: <event>` and a `result` with that `origin`.
 - `json: <JSON on one line>` — the turn's `structured_output`, what `--json-schema` makes the CLI
   return beside its text: an assistant run's answer. A turn with a `json:` line and no `say:` ends
   with an empty `result` text.
@@ -171,7 +195,9 @@ inside the orchestrator's own words, hence "contains"). The text is read line by
   control request; the turn waits for the `control_response`. Allowed, the call answers
   `Allowed: <command>` (the command is not run); denied, `Permission denied` with `is_error`. Then the
   turn reads what was said meanwhile, as after a command. An interrupt while it waits withdraws the
-  question with a `control_cancel_request` and ends the turn.
+  question with a `control_cancel_request` and ends the turn. `ask: mcp__<server>__<tool> {json}` asks
+  for that MCP tool instead, and `ask: AskUserQuestion {json}` asks the question that input holds; the
+  log's `answered` line then carries the `updatedInput` it was allowed with (its `answers` and `annotations`).
 - `elapsed: <seconds>` — sets the heartbeat offset for this process from now on: a command then
   reports it has run that long, which is how a spec makes `hung-command` fire at once.
 - **What a result records beside it.** Every `tool_result` carries `tool_use_result` in the shape
@@ -310,5 +336,10 @@ With `CLAUDIO_FAKE_CLI_LOG` set, one JSON object per line, each with `at`, `pid`
 | `bridge-send` | `agentId`, `text`, `isDelivered`, `reason?` — a message the mod took and what it answered |
 | `background` | `toolUseId`, `taskId`, `command`, `commandPid` — a `background:` step's command |
 | `background-ended` | `toolUseId`, `taskId`, `code`, `signal` |
+| `cron` | `toolUseId`, `job`, `prompt`, `recurring`, `nextFireAt` (or `disabled: true`) — a `cron:` step |
+| `cron-fired` | `job`, `prompt` |
+| `cron-deleted` | `toolUseId`, `job`, `found` |
+| `monitor` | `toolUseId`, `taskId`, `description` — a `monitor:` step |
+| `monitor-event` | `taskId`, `event` |
 | `result` | `error`, `turns` |
 | `exit` | — |

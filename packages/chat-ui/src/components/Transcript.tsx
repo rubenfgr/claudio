@@ -1,13 +1,13 @@
-import type { ChatChildren, ContentBlock, EditStep, SentToAgent, TranscriptEntry } from '@claudio/shared';
-import { ArrowRight, ArrowRightLeft, Brain, CircleAlert, CircleX, CircleStop, Check, Coins, Copy, Hourglass, Info, PanelRightOpen, ShieldAlert, SquareCheck, Terminal, User, Zap, type LucideIcon } from 'lucide-react';
-import { lazy, memo, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ChatChildren, ChatScheduleEvent, ContentBlock, EditStep, SentToAgent, TranscriptEntry } from '@claudio/shared';
+import { AlarmClock, AlarmClockOff, ArrowRight, ArrowRightLeft, Brain, CircleAlert, CircleX, CircleStop, Check, Coins, Copy, Hourglass, Info, PanelRightOpen, Radio, ShieldAlert, SquareCheck, Terminal, User, Zap, type LucideIcon } from 'lucide-react';
+import { lazy, memo, Suspense, useLayoutEffect, useMemo, useRef, useState, useId } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { useChatUi, useOptionalChatUi } from '../lib/context';
 import { teammateRead, type TeammateRead } from '../lib/teammate-reads';
 import { upperFirst, useAgentName, useRiskContext } from '../lib/agent';
-import { toolHint, type ToolHint } from '../lib/tool-lens';
+import { lensOf, toolHint, type ToolHint } from '../lib/tool-lens';
 import { isLeadRelay, listedAgents, readAgentEntry, readHarnessNotes, sentMessageOf, systemFolds, systemLabelKey, systemWords, type AgentEntry } from '../lib/agent-messages';
 import { withRelays, type ListedRow } from '../lib/relay-rows';
 import { AgentDirectoryScope, AgentMessageCard, LeadRelayRow, RelayRow, endName, endOf, SystemRow, useAgentDirectory, type AgentDirectory, type AgentEnd } from './AgentMessages';
@@ -120,6 +120,7 @@ function RowTime({ at }: { at: string | null }) {
 
 const NOTICE_ICONS: Record<NoticeKind, LucideIcon> = {
   task: Zap,
+  monitor: Radio,
   reminder: Info,
   command: Terminal,
   output: Terminal,
@@ -174,6 +175,28 @@ function NoticeRow({ notice }: { notice: Notice }) {
       {/* Behind the fold the whole of it, the line included: the line above may have been cut */}
       <div className="notice-body">{`${notice.detail}\n${notice.body}`}</div>
     </Collapsible>
+  );
+}
+
+/**
+ * A turn the agent scheduled, which fired (its answer follows, with no message of the person's before
+ * it) or was dropped with the process that held it: a notice's line in the machine's voice, the prompt
+ * as what it says. A dropped one is warn: it will not run, and nobody stopped it on purpose.
+ */
+function ScheduleRow({ event }: { event: ChatScheduleEvent }) {
+  const { t } = useTranslation('chat');
+  const dropped = event.kind === 'dropped';
+  const Icon = dropped ? AlarmClockOff : AlarmClock;
+  const label = t(`transcript.schedule.${event.source}.${event.kind}`);
+  return (
+    <div className={`notice is-schedule ${dropped ? 'is-schedule-dropped' : ''}`.trim()} data-schedule={event.kind}>
+      <Icon {...ICON_SM} className="notice-icon" aria-hidden />
+      <span className="notice-label">{label}</span>
+      <span className="notice-detail" title={event.prompt}>
+        {event.prompt}
+      </span>
+      <RowTime at={event.at} />
+    </div>
   );
 }
 
@@ -464,11 +487,14 @@ function CallRow({ call, settled, subagents }: { call: StepCall; settled: boolea
   const { t } = useTranslation('chat');
   const running = call.result === null && !settled && call.name !== null;
   const outcome = call.result ? (call.result.isError ? 'error' : 'ok') : running ? 'running' : 'none';
-  const Icon = call.name ? toolIcon(call.name) : CircleAlert;
+  // A delegation to the `web-fetch` subagent is a fetch, and shows as one
+  const Icon = call.name ? toolIcon(lensOf(call.name, call.input) === 'fetch' ? 'WebFetch' : call.name) : CircleAlert;
   const agentId = subagents && isDelegation(call.name) ? subagents.find(call.input) : null;
   const { cwd } = useRiskContext();
   const directory = useAgentDirectory();
   const hint = agentToolHint(call, directory, t) ?? (call.name ? toolHint(call.name, call.input, cwd, callHint) : { text: truncate(readHarnessNotes(call.result?.content ?? '').body.replace(/\s+/g, ' '), 110) || t('transcript.empty') });
+  const hintId = useId();
+  const hintText = hint.items !== undefined ? t('transcript.call.items', { count: hint.items }) : hint.findings !== undefined ? t('transcript.call.findingsCount', { count: hint.findings }) : hint.text;
   // Scored from the input, so a call still waiting for its result already shows it
   const risk = useToolRisk(call.name, call.input);
   const read = teammateRead(call.name, call.input);
@@ -483,8 +509,9 @@ function CallRow({ call, settled, subagents }: { call: StepCall; settled: boolea
           <>
             {running ? <Spinner className="fold-icon" /> : <Icon {...ICON_SM} className="fold-icon" />}
             <span className="tool-name">{call.name !== null ? toolKindLabel(call.name) : (call.result?.isError ? t('transcript.toolError') : t('transcript.toolResult'))}</span>
-            <span className={hint.label ? 'tool-hint is-label' : 'tool-hint'}>
-              {hint.items !== undefined ? t('transcript.call.items', { count: hint.items }) : hint.text}
+            {/* The line may end in an ellipsis: its whole text is the hint's description, and the opened row's body */}
+            <span className={hint.label ? 'tool-hint is-label' : 'tool-hint'} aria-describedby={hintText ? hintId : undefined}>
+              {hintText}
               {hint.aside && <span className="tool-hint-aside"> {hint.aside}</span>}
             </span>
             {read && <TeammateReadHint read={read} />}
@@ -497,6 +524,11 @@ function CallRow({ call, settled, subagents }: { call: StepCall; settled: boolea
       >
         <ToolBody call={call} running={running} />
       </Collapsible>
+      {hintText && (
+        <span id={hintId} hidden>
+          {hint.aside ? `${hintText} ${hint.aside}` : hintText}
+        </span>
+      )}
       {agentId && subagents && (
         <Tooltip content={t('transcript.openSubagent')}>
           <button type="button" className="icon-btn call-open" aria-label={t('transcript.openSubagent')} onClick={() => subagents.open(agentId)}>
@@ -723,7 +755,7 @@ export function endsWithAssistant(entries: readonly TranscriptEntry[]): boolean 
 const sizeHint = (row: ListedRow): number | undefined => (row.kind === 'entry' ? streamedHeight.get(row.entry) : undefined);
 
 function estimateRow(row: ListedRow, width: number): number {
-  if (row.kind === 'step' || row.kind === 'relay') return 40;
+  if (row.kind === 'step' || row.kind === 'relay' || row.kind === 'schedule') return 40;
   if (row.kind === 'compaction') return row.boundary ? 36 : 40;
   const perLine = Math.max(20, Math.floor((width - 44) / 7.2));
   let lines = 0;
@@ -753,6 +785,7 @@ export function Transcript({
   compactions,
   agents,
   relays,
+  scheduleEvents,
   readOnly = false,
 }: {
   entries: TranscriptEntry[];
@@ -788,6 +821,8 @@ export function Transcript({
   agents?: AgentDirectory;
   /** What the person wrote straight to a subagent, which the lead's own lines never say: a row each, at the time it was taken */
   relays?: SentToAgent[];
+  /** The turns the agent scheduled that fired or were dropped, which no line of the transcript says: a row each, at its time */
+  scheduleEvents?: ChatScheduleEvent[];
 }) {
   if (readOnly) {
     messages = undefined;
@@ -796,7 +831,7 @@ export function Transcript({
     branches = undefined;
   }
   const own = useMemo(() => rows ?? transcriptRows(entries), [rows, entries]);
-  const listed = useMemo(() => withRelays(own, relays), [own, relays]);
+  const listed = useMemo(() => withRelays(own, relays, scheduleEvents), [own, relays, scheduleEvents]);
   const target = focus ? rowOf(own, focus.item) : undefined;
   const focused = useMemo(() => (target ? { item: target } : null), [target, focus]);
   const last = own.at(-1);
@@ -833,6 +868,8 @@ export function Transcript({
       {(row) =>
         row.kind === 'relay' ? (
           <RelayRow agentId={row.agentId} words={row.text} at={row.at} />
+        ) : row.kind === 'schedule' ? (
+          <ScheduleRow event={row.event} />
         ) : row.kind === 'compaction' ? (
           <CompactionDivider
             boundary={row.boundary}
