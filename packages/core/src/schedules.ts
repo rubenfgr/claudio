@@ -680,8 +680,8 @@ export class Scheduler {
       status: 'skipped',
       error:
         slots.length === 1
-          ? `The ${first} slot passed while Claudio was not running or not watching the clock, so it was skipped, not run late.`
-          : `${slots.length} slots between ${first} and ${last} passed while Claudio was not running or not watching the clock, so they were skipped, not run late.`,
+          ? `The ${first} slot passed while Claudio was not running, so it was skipped, not run late.`
+          : `${slots.length} slots between ${first} and ${last} passed while Claudio was not running, so they were skipped, not run late.`,
     };
     if (this.runs.claim(run)) this.fired(stored, run);
   }
@@ -773,7 +773,7 @@ export class Scheduler {
           // every other schedule's slot went stale and was recorded as missed. The wait goes on by itself, the schedule
           // stays busy through `launching` until it ends, and `close()` aborts it as before.
           handedOff = true;
-          const wait: Promise<ScheduleRun> = this.launch(stored, run).finally(() => this.waits.delete(wait));
+          const wait: Promise<ScheduleRun> = this.launch(stored, run).catch((e) => { this.failures.failed(e); return run; }).finally(() => this.waits.delete(wait));
           this.waits.add(wait);
           return run;
         }
