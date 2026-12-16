@@ -157,28 +157,23 @@ test('Spanish: the consequences in the glossary words', async () => {
   assert.ok(html.includes('Hasta 8 ejecuciones a la vez; un chat nuevo por encima se rechaza.'));
 });
 
-test('the wildcard-origin alert shows only while the server says the wildcard is ignored', async () => {
+test('the wildcard-origin note shows under the mode selector only while the server says the wildcard is ignored', async () => {
   const none = { ...AUTH, mode: 'none' } as AuthConfig;
   const ignored = { ...none, corsWildcardIgnored: true } as AuthConfig;
   // Static markup escapes the quote of CLAUDIO_CORS_ORIGIN='*'
   const plain = (html: string) => text(html).replaceAll('&#x27;', "'");
+  const note = /<p class="small muted" role="status" data-note="cors-wildcard"><span class="text-warn meta-icon"><svg/;
   const shown = render(<Access />, '/settings/access', ignored);
-  assert.match(shown, /class="alert alert-warn" role="status"/);
-  assert.ok(plain(shown).includes("Wildcard origin ignored Authentication is off, so CLAUDIO_CORS_ORIGIN='*' does not apply"));
-  // text() leaves a space where a tag was, so the closing mono tag shows as a gap before the full stop
-  assert.match(plain(shown), /Switch authentication to a token or OIDC, or list their origins instead of \* \./);
+  assert.match(shown, note, 'a warn line with its icon, not a card');
+  assert.equal(shown.split('Wildcard origin ignored').length, 2, 'said once, in the note');
+  assert.ok(plain(shown).includes("Wildcard origin ignored Authentication is off, so CLAUDIO_CORS_ORIGIN='*' does not apply."));
 
-  // The reveal keeps its content so it can fold away smoothly: closed, it is inert and not `is-open`
-  const openWarning = /settings-reveal is-open"><div class="settings-reveal-body"><div class="alert alert-warn" role="status"/;
-  assert.match(shown, openWarning);
-  assert.doesNotMatch(render(<Access />, '/settings/access', { ...none, corsWildcardIgnored: false } as AuthConfig), openWarning);
-  // A token mode has nothing to warn about: the flag is false there and the page draws none
-  assert.doesNotMatch(render(<Access />, '/settings/access', { ...AUTH, corsWildcardIgnored: false } as AuthConfig), openWarning);
+  assert.doesNotMatch(render(<Access />, '/settings/access', { ...none, corsWildcardIgnored: false } as AuthConfig), note);
+  // A remote on an older version does not send the flag: no note
+  assert.doesNotMatch(render(<Access />, '/settings/access', none), note);
 
   await speak('es');
   const spanish = plain(render(<Access />, '/settings/access', ignored));
-  assert.ok(spanish.includes('Origen comodín ignorado'));
-  assert.ok(spanish.includes("La autenticación está desactivada, así que"));
-  assert.ok(spanish.includes('no se aplica y Claudio rechaza las peticiones que llegan desde páginas de otros sitios.'));
+  assert.ok(spanish.includes("Origen comodín ignorado La autenticación está desactivada, así que CLAUDIO_CORS_ORIGIN='*' no se aplica."));
   assert.ok(!spanish.includes('Wildcard origin ignored'));
 });

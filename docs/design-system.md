@@ -1,6 +1,6 @@
 ---
 created_at: 2026-09-25T16:27:30.6668753Z
-updated_at: 2026-11-21T00:30:00Z
+updated_at: 2026-12-15T12:00:00Z
 tags:
     - design-system
     - web
@@ -250,6 +250,7 @@ reference's class next to it.** The e2e specs select several of the app's classe
 | `.fp`, `.fmap`, `.frow`, `.edit-step`, `.scrub`, `.why` | new: `.changes-print`, `.changes-map`, `.changes-file`, `.edit-step`, `.edit-scrub`, `.changes-why` | see §5 |
 | `.call-row`, `.call-head`, `.call-body`, `.call-zone`, `.call-label`, `.call-meta`, `.call-term`, `.call-stderr`, `.call-files`, `.call-fields`, `.call-tree`, `.call-diff`, `.call-checklist`, `.call-more`, `.call-raw` | `.call-row`, `.fold-call`, `.call-body` (kept), new: the same names in `packages/chat-ui/src/styles/transcript.css` | an opened tool call reads as what happened: see [Tool rows and live branches](#tool-rows-and-live-branches) |
 | `.chat-branches`, `-bar`, `-count`, `-now`, `-list`, `.chat-branch-row`, `-kind`, `-desc`, `-act`, `-time`, `.is-nested`, `.chat-launch`, `-mark`, `-what`, `-name`, `-state`, `-status`, `-facts`, `-open` | new: the same names in `packages/chat-ui/src/styles/chat.css` (`.chat-launch` kept, generalised) | what the chat delegates, folded over the composer and as a card under its step: see [Tool rows and live branches](#tool-rows-and-live-branches) |
+| `.chat-scheduled` (on `.chat-branches`), `-row`, `-main`, `-prompt`, `-facts`, `-late`, `-cancel`, `-rule`, `-list`, `-sheet`; `.notice.is-schedule`, `.is-schedule-dropped` (a Monitor's event is a plain `.notice`, `.is-monitor`, with no rule of its own) | new, in `packages/chat-ui/src/styles/chat.css` and `transcript.css` | the turns the agent scheduled, folded over the composer with a Cancel per row, and the transcript's row for a fired or dropped one and for a Monitor's event. Not live: no cyan and no motion; warn only for a dropped turn or one past the keep-alive limit ([scheduled-turns.md](scheduled-turns.md)) |
 
 These keep their behaviour and take the new styling: the controls in
 `packages/ui/src/components/controls`, and the primitives in `packages/ui/src/components/ui.tsx` and
@@ -2363,7 +2364,9 @@ Every loop respects the motion setting:
 
 - **`[data-motion='subtle']`:** transitions only. No loops, no energy, no ping, no shimmer, and the
   braille glyph holds still.
-- **`[data-motion='off']`** and **`prefers-reduced-motion`:** nothing animates.
+- **`[data-motion='off']`** and **`prefers-reduced-motion`:** nothing animates. The stylesheet stops
+  what CSS moves; the `motion` library animates from script, so `lib/motion.ts` tells it to jump to
+  the end of every animation (`MotionGlobalConfig.skipAnimations`) while the level is `off`.
 - **Background tab:** no loop (`data-hidden`): each animation gets one pass at most, never a pause,
   so an entrance that starts invisible still ends visible.
 
@@ -3074,6 +3077,16 @@ Variants the app drew where the reference had no class, mirrored in §19 of
   variants lose the old `grad-border`, and its look is restated in `chat.css`.
 - Paths inside a lens are relative to the chat's folder.
 - An `Edit` with no recorded patch uses the generic lens, not a diff.
+- `.call-findings` (2026-12-15, [plans/cli-tools-audit.md](plans/cli-tools-audit.md)): a review's
+  `ReportFindings`, one item per finding. `.call-finding-where` holds `file:line` in mono, the
+  category and verdict as muted words (`.call-finding-kind`), and the outcome as the one `Tag` (only
+  "fixed" carries a status colour, ok, with its word); `.call-finding-summary` in `--text`, `.call-finding-scenario` in `--text-muted`. No border:
+  space separates the findings.
+- `.question-skip`: "Skip question" in the question prompt's footer, a plain small button next to the
+  question navigation, before the spacer, so it stays with the question it skips on a phone. Skipping
+  never sends: Answer does. The header counts skipped questions apart ("1 of 2 answered · 1 skipped"). A skipped question's tab shows the skip icon (muted) and the word "skipped" to a screen
+  reader, and the question line adds "· skipped"; no status colour, since a skip is neither done nor a
+  failure.
 
 ### Servers: the page, its dialogs and the LAN card's fingerprint
 

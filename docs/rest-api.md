@@ -1,6 +1,6 @@
 ---
 created_at: 2026-10-17T12:00:00Z
-updated_at: 2026-12-02T12:00:00Z
+updated_at: 2026-12-16T12:00:00Z
 tags:
     - rest-api
     - api
@@ -97,8 +97,9 @@ or an answer; every write, and reading a sign-in, is refused to a chat's token. 
 Authentication is off by default (`mode: none`), which is what a local install on loopback wants.
 With `token` every route needs `Authorization: Bearer …`; with `oidc` it needs a JWT the issuer's
 JWKS validates (`aud` and `exp` are checked). `GET /api/health` stays open, `/docs` does not, and
-only the six GETs a browser makes without headers — `/events`, `/chats/:id/stream`,
-`/uploads/:id/content`, `/chats/:id/export`, `/projects/:id/export` and `/eval-runs/:runId/export` — also accept the credential
+only the seven GETs a browser makes without headers — `/events`, `/chats/:id/stream`,
+`/uploads/:id/content`, `/chats/:id/export`, `/projects/:id/export`, `/eval-runs/:runId/export` and
+`/projects/:id/lessons/export` — also accept the credential
 as `?token=`. Only the SHA-256 of a token is stored; the token itself exists once, in the answer
 that created it. Lost it? `CLAUDIO_AUTH_TOKEN` with `CLAUDIO_AUTH_TOKEN_RESET=1` replaces it on the
 next start, audited with actor `env` (see [Securing it](securing.md)).
@@ -633,6 +634,7 @@ dismiss.
 | GET | `/chats/:id/bridge/next?wait=` | The bridge mod's long poll, `wait` ≤ 25 s: `{ messages: [{ id, agentId, text }] }`, marked taken. Only the chat's own token, from this machine (`403 bridge.own-chat-only`) |
 | POST | `/chats/:id/bridge/:messageId` | `{ isDelivered, reason? }` → `204`: what `$.session.send` answered. Ignored for a message not taken from this chat. Only the chat's own token, from this machine |
 | POST | `/chats/:id/commands/:toolUseId/cancel` | Kill one shell command's process tree without ending the turn: the worker gets a failed result for that call and carries on. Optional `{ reason }`; Linux only |
+| POST | `/chats/:id/scheduled/:jobId/cancel` | Cancel a turn the chat's agent scheduled (`scheduled[]`: a `CronCreate` job id, or `wakeup`). The agent is sent a message to call `CronDelete` (or `ScheduleWakeup` with `stop: true`), the CLI's only way; the fire reads `cancelling` until the tool's result removes it. `409` when the live process holds no such fire. Not open to a chat's token ([scheduled-turns](scheduled-turns.md)) |
 | POST | `/chats/:id/commands/:toolUseId/background` | Send the foreground call the turn waits on (an `Agent`/`Task`, a command; `pending[].blockedBy`) to the background with `background_tasks`: it returns at once, the agent reads what waits, and the work goes on. `409 not-running` when the call is no foreground call of the turn under way |
 | GET | `/settings/supervisor` | **Deprecated**: the Supervisor is the `supervisor.intervene` decision point; read `GET /decisions/settings`. Answers `{ enabled, model, autoSend, maxCostUsd }` derived from it: `enabled` is the point's mode not being `off`, `autoSend` its mode being `active`, `model` and `maxCostUsd` the engine's `cli.model` and `cli.supervisorMaxCostUsd` |
 | PUT | `/settings/supervisor` | **Deprecated**: set the point's mode through `PUT /decisions/settings`. Maps `enabled` / `autoSend` onto the mode (off; shadow, which proposes hints for a person to send; active, which acts on its own for the signal kinds listed in `supervisor.autoSignals`, cancelling a hung command with the hint as the reason, proposes for the rest, and under Jev drafts nothing when the engine declines) and ignores `model` and `maxCostUsd`. When the point is not off, a worker whose health turns `bad` wakes the Supervisor once per occurrence of a signal: a confined housekeeping chat reads the signal and the steps of the agent that made the call, decides first whether it is stuck at all, and only then proposes a hint, on `health.proposal` and as `supervisor.proposed`. Refused to a chat's token (`403`) |
@@ -867,6 +869,10 @@ day-of-week`, with lists, ranges, steps, month and weekday names, and `@hourly`,
 live in `schedules.json` in the data directory; the history is rows in `wrapper.db`. A slot is claimed
 by a unique key, so it never fires twice, across restarts or across two processes on one data dir. A
 slot that passed while Claudio was not running is **skipped, not run late**, and the history says so.
+A scheduled chat refused a place to run (the run slots full, memory short) waits up to 30 minutes for
+one without holding the scheduler: the tick hands the wait off and goes on judging the other
+schedules' slots, and the waiting schedule counts as still running for its own `overlap` meanwhile.
+A "run now" waits for its place before it answers.
 
 **Overlap.** A slot that fires while the schedule's last run is still going (its chat `working` or
 waiting on a person, its orchestration `running`) follows the schedule's `overlap`: `parallel`
@@ -961,7 +967,7 @@ project's Memory module on.
 | POST | `/memory-proposals/:proposalId/approve` | Approve a proposal, optionally with edited `text` (and, for a `rule` target, another `file`), and write it to its target: `CLAUDE.md`, a memory file, the journal, or a path-scoped rule in `.claude/rules/<file>` (new, appended when its paths are the same, 409 when they differ); a chat's token gets 403 |
 | POST | `/memory-proposals/:proposalId/reject` | Reject a proposal, with an optional `reason`; nothing is written; a chat's token gets 403 |
 | GET | `/projects/:id/lessons?status=` | A project's lessons (`active` by default, or `proposed`, `retired`, `rejected`, `superseded`, `all`) and what a run is handed now (`handed`) |
-| GET | `/projects/:id/lessons/export` | Every lesson of the project, any status, as a JSON download; nothing reads lessons back in |
+| GET | `/projects/:id/lessons/export` | Every lesson of the project, any status, as a JSON download (accepts `?token=`); nothing reads lessons back in |
 | GET | `/projects/:id/lessons/jobs?limit=` | The project's lesson mining jobs, newest first (20 by default, 100 at most) |
 | GET | `/lessons/global?status=` | Global lessons, with what a chat outside any project is handed |
 | GET | `/lessons/settings` | The global lesson settings (`lessons.json`) |

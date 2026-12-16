@@ -7,7 +7,7 @@ import { api, keys } from '../../../api';
 import { Switch } from '@claudio/ui/components/controls';
 import { useConfirm } from '@claudio/ui/components/Dialog';
 import { useToast } from '@claudio/ui/components/Toast';
-import { ICON } from '@claudio/ui/components/icons';
+import { ICON_SM } from '@claudio/ui/components/icons';
 import { Field, Segmented, Tag } from '@claudio/ui/components/ui';
 import { getToken } from '../../../lib/auth';
 import { SaveButton, SettingsBlock, SettingsReveal, SettingsRow } from '../groups/Block';
@@ -63,7 +63,7 @@ export function ReadOnlyCard({ auth }: { auth: AuthConfig }) {
 }
 
 /** The mode a request must satisfy: the primary control of Access & safety. */
-export function AccessCard({ auth, warned = false }: { auth: AuthConfig; /** The wildcard warning has shown on this visit: its room is kept */ warned?: boolean }) {
+export function AccessCard({ auth }: { auth: AuthConfig }) {
   const { t } = useTranslation('config');
   const toast = useToast();
   const confirm = useConfirm();
@@ -114,6 +114,16 @@ export function AccessCard({ auth, warned = false }: { auth: AuthConfig; /** The
           />
           {/* The three modes' lines are of a length: two lines kept for each, so a choice moves nothing */}
           <p className="small muted settings-consequence-2">{t(`security.access.modes.${mode}.body`)}</p>
+          {/* The server's status, not the draft: what applies now. An older remote read through the gateway does not send it */}
+          {auth.corsWildcardIgnored === true && (
+            <p className="small muted" role="status" data-note="cors-wildcard">
+              <span className="text-warn meta-icon">
+                <TriangleAlert {...ICON_SM} />
+                {t('security.access.corsWildcard.title')}
+              </span>{' '}
+              <Trans t={t} i18nKey="security.access.corsWildcard.body" components={MONO} />
+            </p>
+          )}
         </SettingsRow>
 
         <SettingsReveal open={mode === 'oidc'}>
@@ -156,18 +166,6 @@ export function AccessCard({ auth, warned = false }: { auth: AuthConfig; /** The
             {t('shared.discard')}
           </button>
         </div>
-        {/* Below the buttons: the row just clicked must not move when a save ends the warning, and its room stays so nothing under it does either (I4). Read from the server's status, not the draft */}
-        <SettingsReveal open={auth.corsWildcardIgnored} hold={warned}>
-          <div className="alert alert-warn" role="status">
-            <TriangleAlert {...ICON} className="alert-icon" />
-            <div className="alert-body stack-tight">
-              <strong>{t('security.access.corsWildcard.title')}</strong>
-              <span>
-                <Trans t={t} i18nKey="security.access.corsWildcard.body" components={MONO} />
-              </span>
-            </div>
-          </div>
-        </SettingsReveal>
       </form>
     </SettingsBlock>
   );

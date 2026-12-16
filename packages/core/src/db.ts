@@ -1,7 +1,9 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import { canaryState, DEFAULT_LEVEL, KINDS, LEVELS, type NotificationKind, type NotificationLevel } from '@claudio/shared';
 import type {
+  ChatScheduleEvent,
   AgentReadEntry,
   AuditEntry,
   AuditFilter,
@@ -59,7 +61,7 @@ import type {
 } from '@claudio/shared';
 import { chatsFromRuns, LEGACY_PROVIDER, type ChatRecord, type LegacyRun, type StoredChat } from './chat-records.ts';
 import { recomputeResumedCosts } from './session-totals.ts';
-import type { CoreConfig } from './paths.ts';
+import { closeToOthers, type CoreConfig } from './paths.ts';
 import { insertDecisionReplay, readDecisionLabels, readDecisionReplays, readLatestDecisionReplay } from './decisions/replay-rows.ts';
 import { pruneWebhookDeliveries } from './webhook-store.ts';
 
@@ -74,6 +76,8 @@ import { pruneWebhookDeliveries } from './webhook-store.ts';
  */
 
 const KEEP_ROTATION_EVENTS = 2_000;
+/** How long a usage reading stays in the history: well past the 30 days the chart reaches */
+const KEEP_USAGE_MS = 90 * 24 * 60 * 60 * 1000;
 /** Guard events kept: the newest rows */
 export const KEEP_GUARD_EVENTS = 20_000;
 /** Agents' reads of teammates' copies kept: the newest rows */
@@ -95,6 +99,7 @@ const CHAT_ROW_TABLES = [
   'openai_responses',
   'openai_chat_prompts',
   'agent_messages',
+  'chat_schedule_events',
 ] as const;
 
 /**
@@ -1780,6 +1785,22 @@ const MIGRATIONS: ReadonlyArray<string | ((db: DatabaseSync) => void)> = [
   // (t4 of docs/plans/survive-restarts.md, R1). Null on every other row, which the index leaves alone.
   `ALTER TABLE spend_ledger ADD COLUMN source TEXT;
    CREATE UNIQUE INDEX spend_ledger_source ON spend_ledger (source) WHERE source IS NOT NULL;`,
+
+  // What became of the turns a chat's agent scheduled in its CLI process (docs/scheduled-turns.md):
+  // `fired` when one opened a turn by itself, `dropped` when the process ended before it could. The
+  // transcript has no line of the CLI's that says either, so the page draws a row at `at` from these.
+  // Rows, because they accumulate as a recurring job fires.
+  `CREATE TABLE chat_schedule_events (
+     id        TEXT PRIMARY KEY,
+     chat_id   TEXT NOT NULL,
+     at        TEXT NOT NULL,
+     kind      TEXT NOT NULL,
+     source    TEXT NOT NULL,
+     job_id    TEXT NOT NULL,
+     prompt    TEXT NOT NULL,
+     recurring INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE INDEX chat_schedule_events_chat ON chat_schedule_events (chat_id, at);`,
 ];
 
 /**
@@ -1891,12 +1912,30 @@ export const AUDIT_ROUTE_SCHEMA_VERSION = MIGRATIONS.findIndex((m) => typeof m =
 /** The migration that moved anonymous refusals into their own ring: a test starts a database from just before it */
 export const AUDIT_REFUSALS_SCHEMA_VERSION = MIGRATIONS.findIndex((m) => typeof m === 'string' && m.includes('CREATE TABLE audit_refusals')) + 1;
 
+/** How long a process opening the database waits for another one's upgrade before it gives up */
+const MIGRATION_BUSY_TIMEOUT_MS = 60_000;
+
 /**
  * Applies the migrations a database has not run yet, up to schema version `until` (every one by
  * default). Exported so a test can build a database as an older release left it.
  */
 export function migrate(db: DatabaseSync, until = MIGRATIONS.length): void {
   const target = Math.min(until, MIGRATIONS.length);
+  // A process that finds another one upgrading waits for its whole chain, not for one write: SQLite's
+  // lock is not fair, and the upgrading process takes it back between two migrations before a waiter's
+  // busy handler wakes up. On a loaded machine (or a big database) that chain outlasts the usual
+  // busy_timeout, and the second process would fail to start with "database is locked"
+  const row = db.prepare('PRAGMA busy_timeout').get() as Record<string, unknown> | undefined;
+  const previous = Number(Object.values(row ?? {})[0] ?? 0);
+  db.exec(`PRAGMA busy_timeout = ${String(MIGRATION_BUSY_TIMEOUT_MS)}`);
+  try {
+    migrateUnder(db, target);
+  } finally {
+    db.exec(`PRAGMA busy_timeout = ${String(previous)}`);
+  }
+}
+
+function migrateUnder(db: DatabaseSync, target: number): void {
   for (;;) {
     // One transaction per migration: a failure leaves user_version behind, never half a schema.
     // IMMEDIATE, and the version read inside it: two processes opening an old database at once
@@ -2241,10 +2280,15 @@ function isConstraintError(err: unknown): boolean {
 export class Db {
   private readonly db: DatabaseSync;
   private auditWrites = 0;
-  private readonly movesPruneTimer: NodeJS.Timeout;
+  private readonly historyPruneTimer: NodeJS.Timeout;
 
   constructor(config: CoreConfig) {
-    this.db = new DatabaseSync(join(config.dataDir, 'wrapper.db'));
+    const file = join(config.dataDir, 'wrapper.db');
+    const created = !existsSync(file);
+    this.db = new DatabaseSync(file);
+    // Only a database made now, and before the journal mode: SQLite gives the `-wal` and `-shm` it
+    // makes the database's own mode
+    if (created) closeToOthers(file, 0o600);
     // WAL lets readers run while a writer holds the lock; busy_timeout absorbs the contention
     // between processes instead of throwing SQLITE_BUSY at whoever lost the race. It goes first:
     // switching the journal mode takes a lock too, and a process opening the file while another
@@ -2257,10 +2301,10 @@ export class Db {
     pruneWebhookDeliveries(this.db);
     pruneGuardEvents(this.db);
     pruneAgentReads(this.db);
-    this.pruneProviderMoves();
+    this.pruneHistory();
     // A server that stays up for weeks prunes the history daily too; unref'd so it never keeps a process alive
-    this.movesPruneTimer = setInterval(() => this.pruneProviderMoves(), 24 * 60 * 60 * 1000);
-    this.movesPruneTimer.unref();
+    this.historyPruneTimer = setInterval(() => this.pruneHistory(), 24 * 60 * 60 * 1000);
+    this.historyPruneTimer.unref();
   }
 
   /**
@@ -2286,6 +2330,12 @@ export class Db {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  private pruneHistory(): void {
+    this.pruneProviderMoves();
+    this.pruneRotationEvents();
+    this.pruneUsageHistory(new Date(Date.now() - KEEP_USAGE_MS).toISOString());
   }
 
   // ---------- rotation events ----------
@@ -2848,6 +2898,42 @@ export class Db {
   nativeSessionId(chatId: string): string | null {
     const row = this.db.prepare('SELECT native_session_id FROM chats WHERE id = ?').get(chatId) as { native_session_id: string | null } | undefined;
     return row?.native_session_id ?? null;
+  }
+
+  /** One thing that happened to a turn a chat's agent scheduled (`chat_schedule_events`) */
+  addScheduleEvent(chatId: string, event: ChatScheduleEvent): void {
+    prepared(this.db, 'INSERT OR IGNORE INTO chat_schedule_events (id, chat_id, at, kind, source, job_id, prompt, recurring) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+      event.id,
+      chatId,
+      event.at,
+      event.kind,
+      event.source,
+      event.jobId,
+      event.prompt,
+      event.recurring ? 1 : 0,
+    );
+  }
+
+  /** A chat's schedule events, oldest first: the newest `limit`, which is more than a page of transcript ever spans */
+  scheduleEvents(chatId: string, limit = 500): ChatScheduleEvent[] {
+    const rows = prepared(this.db, 'SELECT id, at, kind, source, job_id, prompt, recurring FROM chat_schedule_events WHERE chat_id = ? ORDER BY at DESC LIMIT ?').all(chatId, limit) as unknown as Array<{
+      id: string;
+      at: string;
+      kind: string;
+      source: string;
+      job_id: string;
+      prompt: string;
+      recurring: number;
+    }>;
+    return rows.reverse().map((row) => ({
+      id: row.id,
+      at: row.at,
+      kind: row.kind === 'dropped' ? 'dropped' : 'fired',
+      source: row.source === 'wakeup' ? 'wakeup' : 'cron',
+      jobId: row.job_id,
+      prompt: row.prompt,
+      recurring: row.recurring === 1,
+    }));
   }
 
   /**
@@ -3708,7 +3794,7 @@ export class Db {
   }
 
   close(): void {
-    clearInterval(this.movesPruneTimer);
+    clearInterval(this.historyPruneTimer);
     this.db.close();
   }
 }

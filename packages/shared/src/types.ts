@@ -1648,6 +1648,52 @@ export interface ChatEnvironment {
 }
 
 /**
+ * What scheduled a turn the agent starts later by itself: a `CronCreate` job, or the one pending
+ * wakeup of a self-paced `/loop` (`ScheduleWakeup`). Both live in the CLI process only
+ * (https://code.claude.com/docs/en/scheduled-tasks#limitations), so they fire only while it runs.
+ */
+export type ChatScheduleSource = 'cron' | 'wakeup';
+
+/**
+ * A turn the chat's agent scheduled and that has not fired yet, as Claudio read it from the tools'
+ * documented inputs and outputs on the stream (docs/scheduled-turns.md). Only while Claudio has the
+ * chat's process: the CLI keeps these in that process.
+ */
+export interface ChatScheduledFire {
+  /** The CLI's job id (`CronCreate`'s 8 characters), or `wakeup` for the loop's one wakeup */
+  id: string;
+  source: ChatScheduleSource;
+  /** What the agent will be told when it fires */
+  prompt: string;
+  /** The 5-field cron in the machine's local time; null for a wakeup */
+  cron: string | null;
+  recurring: boolean;
+  /** When it fires next (ISO), the CLI's jitter included where the CLI said it; null when unknown */
+  nextFireAt: string | null;
+  /** When Claudio stops keeping the chat's process up for it (ISO): 24 h after the person last wrote to the chat */
+  keptUntil: string;
+  /** A person asked the agent to cancel it and the agent has not yet */
+  cancelling?: boolean;
+}
+
+/**
+ * Something that happened to a scheduled turn, kept as a row so the transcript says it where the CLI's
+ * own lines do not (`ChatDetail.scheduleEvents`). `fired`: the agent started a turn on it, with no
+ * message of the person's. `dropped`: the process that held it ended first, so it never will.
+ */
+export interface ChatScheduleEvent {
+  id: string;
+  /** ISO */
+  at: string;
+  kind: 'fired' | 'dropped';
+  source: ChatScheduleSource;
+  /** The CLI's job id, `wakeup` for a wakeup */
+  jobId: string;
+  prompt: string;
+  recurring: boolean;
+}
+
+/**
  * One Claude Code conversation: the root entity of the product. Always exactly one session id, which
  * is also the chat's id. Subagents and workflows are branches of a chat, not chats.
  */
@@ -1730,6 +1776,8 @@ export interface Chat {
    * null when it may read none. Only on a chat read alone, decided on its live process
    */
   teammateReads?: AgentReadScope | null;
+  /** The turns its agent scheduled that have not fired, soonest first; absent when none or with no live process */
+  scheduled?: ChatScheduledFire[];
 }
 
 /**
@@ -1768,6 +1816,8 @@ export interface ChatDetail {
   stream: { seq: number; executionSeq: number } | null;
   /** What the person wrote straight to a subagent and the agent took: the lead's transcript has no line for it, so the page draws a row at `at` */
   toAgents?: SentToAgent[];
+  /** Scheduled turns that fired or were dropped, oldest first: the transcript has no line of the CLI's for either, so the page draws a row at `at` */
+  scheduleEvents?: ChatScheduleEvent[];
 }
 
 /** A person's message to one subagent that was delivered (`ChatDetail.toAgents`). */
@@ -5459,9 +5509,10 @@ export interface AuthConfig {
   /**
    * `CLAUDIO_CORS_ORIGIN='*'` is set but ignored, because the mode is `none`: with nothing to
    * authenticate, answering every page the owner visits would hand the API to any site. Explicit
-   * origins keep working. It turns false by itself once the mode is `token` or `oidc`.
+   * origins keep working. It turns false by itself once the mode is `token` or `oidc`. Optional: a
+   * remote on an older version, read through the gateway, does not send it, which reads as false.
    */
-  corsWildcardIgnored: boolean;
+  corsWildcardIgnored?: boolean;
 }
 
 /** The `421` body of a request for a host this wrapper does not answer to */
@@ -7896,6 +7947,18 @@ export interface AccountCreditsEvent extends ClaudioEventBase {
  */
 export interface AccountsChangedEvent extends ClaudioEventBase {
   type: 'accounts.changed';
+}
+
+/**
+ * The agent asked for the person with Claude Code's `PushNotification` tool. Claudio passes the
+ * call's `message` on as a notification of the chat, whatever the CLI did with it on its own channels.
+ */
+export interface RunNotificationEvent extends ClaudioEventBase, RunEventRef {
+  type: 'run.notification';
+  /** The call that asked, which tells two notifications of one chat apart */
+  toolUseId: string;
+  /** What the agent wrote for the person, as it wrote it */
+  message: string;
 }
 
 /** Work stopped to wait for its provider's limit to reset. */
@@ -10489,6 +10552,7 @@ export type ClaudioEvent =
   | PermissionResolvedEvent
   | RunRateLimitedEvent
   | RunLimitWaitingEvent
+  | RunNotificationEvent
   | RunAccountRotatedEvent
   | AccountSwitchedEvent
   | AccountCreditsEvent
