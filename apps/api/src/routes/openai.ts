@@ -297,7 +297,12 @@ export function isConfinedRequest(core: Pick<Core, 'profile'>, read: (name: stri
   return core.profile === 'headless' || read(WORKSPACE_HEADER) !== undefined;
 }
 
-/** `rule` is within `ceiling`: listed as is, or a scoped `Tool(...)` under a bare `Tool` the ceiling allows whole */
+/**
+ * `rule` is within `ceiling`: listed as is, or a scoped `Tool(...)` under a bare `Tool` the ceiling
+ * allows whole. Deliberately conservative: it does not match patterns, so `mcp__srv__tool` under
+ * `mcp__srv`, or `Bash(git status)` under `Bash(git *)`, is refused. A false refusal costs the agent
+ * a narrower request; a false acceptance would widen the chat.
+ */
 function ruleWithin(rule: string, ceiling: ReadonlySet<string>): boolean {
   if (ceiling.has(rule)) return true;
   const scoped = /^([A-Za-z0-9_]+)\(/.exec(rule);
@@ -311,8 +316,9 @@ function ruleWithin(rule: string, ceiling: ReadonlySet<string>): boolean {
  * configured budget: `workFields` keeps the tools and the budget out of that route's body, and these
  * headers are the same choices by another door. So every declared rule must lie within the default
  * preset, a chat that declares rules or names another preset must keep every denial the default
- * preset has (rules without its `disallowedTools` would lift them), and a budget may only be lower.
- * `[]` with client tools always passes: that chat lists none of Claude Code's tools. Turns only ever
+ * preset has (rules without its `disallowedTools` would lift them). The budget has a ceiling only in
+ * a confined chat, where `CLAUDIO_CHAT_BUDGET_USD` is its budget and a header may only lower it; a
+ * chat that is not confined has no cap without the header, so any positive amount narrows it. `[]` with client tools always passes: that chat lists none of Claude Code's tools. Turns only ever
  * narrow, and the system prompt grants nothing, so neither is checked. Call it after
  * `requestPolicyOf`, which has already refused malformed values.
  */
@@ -346,8 +352,8 @@ export function chatTokenWidening(
     if (lifted.length > 0) return `A chat's token cannot name the tool preset '${preset.id}': it does not deny ${named(lifted)}, which ${why} does.`;
   }
   const budget = read(MAX_BUDGET_HEADER);
-  if (budget !== undefined && Number(budget) > core.config.chatBudgetUsd) {
-    return `A chat's token cannot raise ${headerName(MAX_BUDGET_HEADER)} above the configured chat budget of ${String(core.config.chatBudgetUsd)} US dollars.`;
+  if (budget !== undefined && isConfinedRequest(core, read) && Number(budget) > core.config.chatBudgetUsd) {
+    return `A chat's token cannot raise ${headerName(MAX_BUDGET_HEADER)} of a confined chat above the configured chat budget of ${String(core.config.chatBudgetUsd)} US dollars.`;
   }
   return null;
 }

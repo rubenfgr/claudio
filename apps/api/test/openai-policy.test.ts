@@ -216,15 +216,31 @@ test("a chat's token narrows the default preset and the budget but never widens 
   assert.match(check({ 'x-claudio-allowed-tools': '["Bash"]' }, null) ?? '', /no tool preset/, 'no default preset: nothing to declare');
   assert.equal(check({ 'x-claudio-allowed-tools': '[]' }, fallback, true), null, '[] with client tools lists none of Claude Code\'s tools');
   assert.match(check({ 'x-claudio-allowed-tools': '["Read"]' }, open, false, 'headless') ?? '', /no tool preset/, 'headless has no default preset');
-  assert.equal(check({ 'x-claudio-max-budget-usd': '2' }), null);
   assert.equal(check({ 'x-claudio-max-budget-usd': '0.5', 'x-claudio-max-turns': '50' }), null, 'a lower budget and any turns narrow');
-  assert.match(check({ 'x-claudio-max-budget-usd': '2.01' }) ?? '', /cannot raise X-Claudio-Max-Budget-Usd/);
+});
+
+test("a chat's token may not raise a confined chat's budget above the configured chat budget", () => {
+  const check = (headers: Record<string, string>, profile: Core['profile'] = 'full') =>
+    chatTokenWidening({ config: { ...core.config, chatBudgetUsd: 2 }, profile, toolPresets: core.toolPresets }, (name) => headers[name], { clientTools: false });
+  const inWorkspace = { 'x-claudio-workspace': 'ws-1' };
+  assert.equal(check({ ...inWorkspace, 'x-claudio-max-budget-usd': '2' }), null, 'the configured budget itself');
+  assert.equal(check({ ...inWorkspace, 'x-claudio-max-budget-usd': '0.5' }), null, 'a lower budget narrows');
+  assert.match(check({ ...inWorkspace, 'x-claudio-max-budget-usd': '2.01' }) ?? '', /cannot raise X-Claudio-Max-Budget-Usd of a confined chat/);
+  assert.match(check({ 'x-claudio-max-budget-usd': '2.01' }, 'headless') ?? '', /cannot raise X-Claudio-Max-Budget-Usd/, 'every headless chat is confined');
+});
+
+test("a chat's token caps a chat that is not confined at any positive budget, since without the header it has no cap", () => {
+  const check = (headers: Record<string, string>) =>
+    chatTokenWidening({ config: { ...core.config, chatBudgetUsd: 2 }, profile: 'full', toolPresets: core.toolPresets }, (name) => headers[name], { clientTools: false });
+  assert.equal(check({}), null, 'no budget header');
+  assert.equal(check({ 'x-claudio-max-budget-usd': '0.1' }), null, 'a small budget');
+  assert.equal(check({ 'x-claudio-max-budget-usd': '5' }), null, 'a budget above the confined ceiling still narrows an uncapped chat');
 });
 
 test("a chat's token that widens a /v1 chat is a 403 permission_denied on both endpoints; the owner's is not", async () => {
   const chat = core.security.chatTokens.mint('chat-x1');
   const asChat = { authorization: `Bearer ${chat}` };
-  const widening: Array<Record<string, string>> = [{ 'x-claudio-allowed-tools': JSON.stringify(['Bash']) }, { 'x-claudio-max-budget-usd': String(core.config.chatBudgetUsd + 1) }];
+  const widening: Array<Record<string, string>> = [{ 'x-claudio-allowed-tools': JSON.stringify(['Bash']) }];
   for (const headers of widening) {
     for (const res of [await completions({ model: 'sonnet', messages: [user('widen')] }, { ...headers, ...asChat }), await responses({ model: 'sonnet', input: 'widen' }, { ...headers, ...asChat })]) {
       assert.equal(res.status, 403, JSON.stringify(headers));
@@ -234,6 +250,9 @@ test("a chat's token that widens a /v1 chat is a 403 permission_denied on both e
   const plain = await completions({ model: 'sonnet', messages: [user('narrow enough')] }, { 'x-claudio-max-turns': '3', ...asChat });
   assert.equal(plain.status, 200, await plain.clone().text());
   await plain.json();
+  const capped = await completions({ model: 'sonnet', messages: [user('capped above the confined budget')] }, { 'x-claudio-max-budget-usd': String(core.config.chatBudgetUsd + 1), ...asChat });
+  assert.equal(capped.status, 200, await capped.clone().text());
+  await capped.json();
   const owner = await completions({ model: 'sonnet', messages: [user('the owner widens')] }, { 'x-claudio-max-budget-usd': String(core.config.chatBudgetUsd + 1) });
   assert.equal(owner.status, 200, await owner.clone().text());
   await owner.json();

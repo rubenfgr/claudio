@@ -1,6 +1,6 @@
 ---
 created_at: 2026-10-25T16:00:00Z
-updated_at: 2026-11-30T12:00:00Z
+updated_at: 2026-12-16T12:00:00Z
 tags:
     - api
     - openai
@@ -369,12 +369,14 @@ grants; collaborators reach Claudio over iroh, not with API tokens, so there is 
 
 **What a chat's token may ask for.** An agent uses these routes like any client, but it narrows the
 chat it starts and never widens it past what `POST /chats` would give it: the app's default tool
-preset and `CLAUDIO_CHAT_BUDGET_USD` (`chatTokenWidening` in `routes/openai.ts`). A `403
-permission_denied` answers a chat's token that declares a rule outside the default preset (a scoped
-`Bash(ls *)` passes under a bare `Bash`), that sends `X-Claudio-Allowed-Tools` while the default
-preset denies something (the declared rules would lift those denials), that names a preset allowing
-more or denying less than the default, or whose `X-Claudio-Max-Budget-Usd` is above the configured
-chat budget. `X-Claudio-Allowed-Tools: []` with client tools always passes, since that chat lists
+preset (`chatTokenWidening` in `routes/openai.ts`). A `403 permission_denied` answers a chat's
+token that declares a rule outside the default preset (a scoped `Bash(ls *)` passes under a bare
+`Bash`; the match is deliberately conservative, so `Bash(git status)` under `Bash(git *)` is
+refused), that sends `X-Claudio-Allowed-Tools` while the default preset denies something (the
+declared rules would lift those denials), that names a preset allowing more or denying less than the
+default, or that raises a confined chat's `X-Claudio-Max-Budget-Usd` above
+`CLAUDIO_CHAT_BUDGET_USD`, which is that chat's budget. A chat that is not confined has no budget
+cap without the header, so any positive amount there narrows it and passes. `X-Claudio-Allowed-Tools: []` with client tools always passes, since that chat lists
 none of Claude Code's tools. Turns, the working folder and the system prompt (`system` and
 `developer` messages, `instructions`) are not checked: they narrow or grant nothing. The spend
 override was already the person's alone (`spend.ts`), and no `/v1` chat runs with
