@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import { canaryState, DEFAULT_LEVEL, KINDS, LEVELS, type NotificationKind, type NotificationLevel } from '@claudio/shared';
@@ -2283,9 +2284,11 @@ export class Db {
 
   constructor(config: CoreConfig) {
     const file = join(config.dataDir, 'wrapper.db');
+    const created = !existsSync(file);
     this.db = new DatabaseSync(file);
-    // Before the journal mode: SQLite gives the `-wal` and `-shm` it makes the database's own mode
-    for (const path of [file, `${file}-wal`, `${file}-shm`]) closeToOthers(path);
+    // Only a database made now, and before the journal mode: SQLite gives the `-wal` and `-shm` it
+    // makes the database's own mode
+    if (created) closeToOthers(file, 0o600);
     // WAL lets readers run while a writer holds the lock; busy_timeout absorbs the contention
     // between processes instead of throwing SQLITE_BUSY at whoever lost the race. It goes first:
     // switching the journal mode takes a lock too, and a process opening the file while another

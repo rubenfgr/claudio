@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path';
@@ -461,17 +461,17 @@ export function ensureProviderHomes(env: NodeJS.ProcessEnv, dataDir: string): st
 }
 
 /**
- * Takes the group's and everyone else's permissions off a path of Claudio's state, which holds
- * transcripts: the usual umask leaves them readable by any user of the machine. A path that is not
- * there is skipped, and one this user may not change (a volume owned by another) is reported rather
- * than stopping the start.
+ * Closes a path of Claudio's state to the group and everyone else (it holds transcripts), but only
+ * when Claudio has just created it: the usual umask leaves new ones readable by any user of the
+ * machine. A path that already existed keeps the mode its owner or operator gave it, so group access
+ * set on purpose survives, and a volume owned by another user (Helm's fsGroup) never meets a chmod
+ * that cannot work. A failure is reported rather than stopping the start.
  */
-export function closeToOthers(path: string): void {
+export function closeToOthers(path: string, mode: number): void {
   try {
-    const { mode } = statSync(path);
-    if (mode & 0o077) chmodSync(path, mode & 0o7700);
+    chmodSync(path, mode);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.warn(`${path} stays open to other users of this machine: ${(err as Error).message}`);
+    console.warn(`${path} stays open to other users of this machine: ${(err as Error).message}`);
   }
 }
 
@@ -488,10 +488,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CoreConfig {
     : join(homedir(), '.claude.json');
   const workspaceDir = resolve(env.CLAUDIO_WORKSPACE_DIR ?? join(baseDir(), 'workspace'));
   const dataDir = dataDirFrom(env);
+  const createdDataDir = !existsSync(dataDir);
   for (const dir of [workspaceDir, dataDir]) {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   }
-  closeToOthers(dataDir);
+  if (createdDataDir) closeToOthers(dataDir, 0o700);
   ensureProviderHomes(env, dataDir);
   const parked = parkedFromEnv(env);
   return {

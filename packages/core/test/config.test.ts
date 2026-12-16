@@ -164,7 +164,7 @@ test('the tunnel is offered by default, and in the Docker image only once its en
   }
 });
 
-test('the data directory and the database are closed to other users, new ones and ones an earlier start left open', (t) => {
+test('the data directory and the database are closed to other users when Claudio creates them, and left as they are afterwards', (t) => {
   const umask = process.umask(0o022);
   t.after(() => process.umask(umask));
   const root = join(scratch, 'private');
@@ -178,12 +178,12 @@ test('the data directory and the database are closed to other users, new ones an
   const first = new Db(config);
   assert.deepEqual(files.map(mode), ['600', '600', '600']);
 
-  // What an earlier version left behind under the usual umask, with its connection still open
-  chmodSync(env.CLAUDIO_DATA_DIR, 0o755);
-  for (const file of files) chmodSync(file, 0o644);
+  // An operator's group access, or what an earlier version left, is not taken back on a later start
+  chmodSync(env.CLAUDIO_DATA_DIR, 0o750);
+  for (const file of files) chmodSync(file, 0o640);
   const second = new Db(loadConfig(env));
-  assert.equal(mode(env.CLAUDIO_DATA_DIR), '700');
-  assert.deepEqual(files.map(mode), ['600', '600', '600']);
+  assert.equal(mode(env.CLAUDIO_DATA_DIR), '750');
+  assert.deepEqual(files.map(mode), ['640', '640', '640']);
   second.close();
   first.close();
   // The workspace is the person's own files, left as their umask makes them
