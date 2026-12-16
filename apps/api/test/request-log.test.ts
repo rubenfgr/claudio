@@ -10,7 +10,7 @@ import { SLOW_REQUEST_MS } from '../src/request-log.ts';
 interface Line {
   msg?: string;
   url?: string;
-  req?: { url?: string };
+  req?: { method?: string; url?: string; remoteAddress?: string };
   res?: { statusCode?: number };
 }
 
@@ -34,6 +34,20 @@ async function wrapper(t: TestContext, logLevel: string) {
   app.get('/test/slow', async () => {
     await new Promise((resolve) => setTimeout(resolve, SLOW_REQUEST_MS + 50));
     return {};
+  });
+  app.get('/test/refused/:status', async (req, reply) => reply.code(Number((req.params as { status: string }).status)).send({}));
+  const wait = () => new Promise((resolve) => setTimeout(resolve, SLOW_REQUEST_MS + 50));
+  // An event stream as `openStream` writes one: hijacked, headers on the raw response
+  app.get('/test/hijacked-stream', async (_req, reply) => {
+    reply.hijack();
+    reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    await wait();
+    reply.raw.end('data: done\n\n');
+  });
+  // A stream relayed through Fastify's own reply, as the servers gateway does
+  app.get('/test/relayed-stream', async (_req, reply) => {
+    await wait();
+    return reply.header('content-type', 'text/event-stream').send('data: done\n\n');
   });
   t.after(async () => {
     await app.close();
@@ -68,6 +82,26 @@ test('a request that failed on our side says which one it was, without its crede
 test('a slow request writes a line', async (t) => {
   const { ask } = await wrapper(t, 'info');
   assert.deepEqual((await ask('/test/slow')).map((line) => [line.msg, line.req?.url]), [['slow request', '/test/slow']]);
+});
+
+test('a refused request writes one line with its method, redacted path, status and client, never the credential', async (t) => {
+  const { ask } = await wrapper(t, 'info');
+  for (const status of [401, 403, 429]) {
+    const refused = await ask(`/test/refused/${String(status)}?token=secret`);
+    assert.deepEqual(
+      refused.map((line) => [line.msg, line.req?.method, line.req?.url, line.res?.statusCode]),
+      [['request refused', 'GET', `/test/refused/${String(status)}?token=[redacted]`, status]],
+    );
+    assert.ok(refused[0]?.req?.remoteAddress, 'the client address');
+    assert.ok(!JSON.stringify(refused).includes('secret'));
+  }
+  assert.deepEqual(await ask('/test/refused/404'), [], 'a 404 is not a refusal');
+});
+
+test('a stream open for longer than a slow request writes no slow-request line', async (t) => {
+  const { ask } = await wrapper(t, 'info');
+  assert.deepEqual(await ask('/test/hijacked-stream'), [], 'a hijacked event stream');
+  assert.deepEqual(await ask('/test/relayed-stream'), [], 'an event stream sent through the reply');
 });
 
 test('LOG_LEVEL debug writes every request', async (t) => {

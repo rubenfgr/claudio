@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import type { MotionLevel } from '@claudio/ui/lib/motion';
 
 // The motion level decides whether anything on screen loops. What matters is that it is decided
@@ -71,6 +74,23 @@ test('the operating system asking for reduced motion wins over what is stored', 
   assert.equal(root.dataset.motion, 'off');
 });
 
+test('every smooth scroll asks the motion level first, so off is not overridden from script', () => {
+  const root = fileURLToPath(new URL('../../../', import.meta.url));
+  // These two are handed the answer by their caller, which is the one that asks
+  const writers = ['packages/chat-ui/src/composer/stick-to-bottom.ts', 'packages/ui/src/components/VirtualList.tsx'];
+  const unasked = ['apps/web/src', 'packages/chat-ui/src', 'packages/ui/src'].flatMap((dir) =>
+    readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })
+      .filter((file) => /\.tsx?$/.test(file) && !writers.includes(`${dir}/${file}`))
+      .flatMap((file) =>
+        readFileSync(join(root, dir, file), 'utf8')
+          .split('\n')
+          .filter((line) => /behavior:.*'smooth'/.test(line) && !line.includes('motionLevel()'))
+          .map((line) => `${dir}/${file}: ${line.trim()}`),
+      ),
+  );
+  assert.deepEqual(unasked, []);
+});
+
 test('choosing a level stores it, and choosing the default stops storing anything', async () => {
   const { root, stored, setMotionPreference } = await load();
   setMotionPreference('subtle');
@@ -87,4 +107,36 @@ test('a hidden tab is marked, so the stylesheet can pause every loop, and unmark
   assert.equal(root.dataset.hidden, 'true');
   setHidden(false);
   assert.equal(root.dataset.hidden, 'false');
+});
+
+// Node draws no frames and the motion library asks for them when it is first imported, so give it a clock
+Object.assign(globalThis, { requestAnimationFrame: (run: (time: number) => void) => setTimeout(() => run(performance.now()), 16) });
+
+/** What the motion library has reached of a ten-second count, a quarter of a second in */
+async function reachedByTheLibrary(): Promise<number> {
+  const { animate } = await import('motion/react');
+  let reached = 0;
+  const controls = animate(0, 100, { duration: 10, ease: 'linear', onUpdate: (value) => (reached = value) });
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  controls?.stop();
+  return reached;
+}
+
+test('at off the motion library jumps to the end, and animates again once the level is back', async () => {
+  const { setMotionPreference } = await load({ stored: 'off' });
+  assert.equal(await reachedByTheLibrary(), 100);
+  setMotionPreference('full');
+  assert.ok((await reachedByTheLibrary()) < 50);
+  setMotionPreference('off');
+  assert.equal(await reachedByTheLibrary(), 100);
+});
+
+test('the operating system asking for reduced motion stops the motion library too', async () => {
+  await load({ reduced: true });
+  assert.equal(await reachedByTheLibrary(), 100);
+});
+
+test('at subtle the motion library still runs its transitions', async () => {
+  await load({ stored: 'subtle' });
+  assert.ok((await reachedByTheLibrary()) < 50);
 });

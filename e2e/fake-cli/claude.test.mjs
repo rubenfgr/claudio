@@ -441,6 +441,52 @@ test('--worktree works in a worktree of the repository, on its own branch, as th
   await c.done();
 });
 
+test('tool: plays the built-in tools as CLI 2.1.334 answers them, and EnterWorktree moves the session', async () => {
+  const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 'Fake', GIT_AUTHOR_EMAIL: 'fake@example.com', GIT_COMMITTER_NAME: 'Fake', GIT_COMMITTER_EMAIL: 'fake@example.com' } });
+  const c = chat({ CLAUDIO_FAKE_CLI_READ_MS: '50' }, {
+    setup: (dir) => {
+      git(dir, 'init', '-q');
+      git(dir, 'commit', '-q', '--allow-empty', '-m', 'start');
+    },
+  });
+  c.say(
+    [
+      'tool: ToolSearch {"query":"select:CronCreate,CronList"}',
+      'tool: PushNotification {"message":"Build is red","status":"proactive"}',
+      'tool: ReportFindings {"findings":[{"file":"a.ts","line":3,"summary":"x","failure_scenario":"y"}]}',
+      'tool: EnterWorktree {"name":"probe"}',
+      'run: pwd',
+      'tool: ExitWorktree {"action":"keep"}',
+    ].join('\n'),
+  );
+  const result = () => c.next((e) => e.type === 'user' && e.message.content[0]?.type === 'tool_result');
+  const search = await result();
+  assert.deepEqual(search.message.content[0].content, [{ type: 'tool_reference', tool_name: 'CronCreate' }, { type: 'tool_reference', tool_name: 'CronList' }]);
+  assert.deepEqual(search.tool_use_result.matches, ['CronCreate', 'CronList']);
+  assert.equal((await result()).tool_use_result.disabledReason, 'no_transport');
+  assert.equal((await result()).tool_use_result.count, 1);
+  const entered = (await result()).tool_use_result;
+  assert.match(entered.worktreePath, /\/\.claude\/worktrees\/probe$/);
+  assert.equal((await result()).message.content[0].content, entered.worktreePath, 'the next command runs in the worktree');
+  const left = (await result()).tool_use_result;
+  assert.equal(left.worktreePath, entered.worktreePath);
+  assert.doesNotMatch(left.originalCwd, /worktrees/, 'leaving goes back to where the session started');
+  await c.next((e) => e.type === 'result');
+  await c.done();
+});
+
+test('ask: AskUserQuestion asks the question and logs the answers it was allowed with', async () => {
+  const c = chat({ CLAUDIO_FAKE_CLI_READ_MS: '50' });
+  c.say('ask: AskUserQuestion {"questions":[{"question":"Which database?","header":"DB","options":[{"label":"Postgres","description":""},{"label":"SQLite","description":""}],"multiSelect":false}]}');
+  const asked = await c.next((e) => e.type === 'control_request' && e.request.subtype === 'can_use_tool');
+  assert.equal(asked.request.tool_name, 'AskUserQuestion');
+  const updatedInput = { ...asked.request.input, answers: { 'Which database?': 'The user skipped this question' }, annotations: { 'Which database?': { unanswered: 'skipped' } } };
+  c.send({ type: 'control_response', response: { subtype: 'success', request_id: asked.request_id, response: { behavior: 'allow', updatedInput } } });
+  await c.next((e) => e.type === 'result');
+  assert.deepEqual(c.log().find((l) => l.event === 'answered')?.updatedInput, updatedInput);
+  await c.done();
+});
+
 test('with --replay-user-messages each message is read back under its id when a turn takes it', async () => {
   const c = chat({}, { args: ['--replay-user-messages'] });
   const send = (said, uuid) => c.send({ type: 'user', uuid, message: { role: 'user', content: said } });
@@ -987,4 +1033,57 @@ test('end: stopped ends a background subagent with that notification, and the br
   await bridge.close();
   rmSync(config, { recursive: true, force: true });
   rmSync(mod, { recursive: true, force: true });
+});
+
+test('cron: schedules a one-shot job that fires as the CLI does, and Claudio\'s cancel deletes one with CronDelete', async () => {
+  const config = mkdtempSync(join(tmpdir(), 'claudio-fake-cli-config-'));
+  try {
+    const c = chat({ CLAUDIO_FAKE_CLI_TRANSCRIPT: '1', CLAUDE_CONFIG_DIR: config });
+    c.say('cron: in 1 | Say exactly: tick\ncron: */5 * * * * | check the deploy\nsay: Scheduled.');
+    const created = await c.next((e) => e.type === 'user' && e.tool_use_result?.recurring === false);
+    assert.equal(created.tool_use_result.id, 'c0ffee01');
+    assert.ok(created.tool_use_result.nextFireAt > Date.now());
+    const recurring = await c.next((e) => e.type === 'user' && e.tool_use_result?.recurring === true);
+    await c.next((e) => e.type === 'result');
+    // The fire: a new init, the reply and a result with no origin, and no user line on the stream
+    await c.next((e) => e.type === 'system' && e.subtype === 'init', 4000);
+    assert.equal(text(await c.next((e) => e.type === 'assistant')), 'Fired: Say exactly: tick');
+    const fired = await c.next((e) => e.type === 'result');
+    assert.equal(fired.origin, undefined);
+    c.say(`A person cancelled the scheduled task \`${recurring.tool_use_result.id}\` in Claudio. Delete it now: call CronDelete with id \`${recurring.tool_use_result.id}\`.`);
+    const call = await c.next((e) => toolUse(e) && e.message.content[0].name === 'CronDelete');
+    assert.equal(call.message.content[0].input.id, 'c0ffee02');
+    assert.deepEqual((await c.next((e) => e.type === 'user' && e.tool_use_result?.id === 'c0ffee02')).tool_use_result, { id: 'c0ffee02' });
+    await c.next((e) => e.type === 'result');
+    const session = readFileSync(join(config, 'projects', c.dir.replace(/[^a-zA-Z0-9]/g, '-'), 'fake-session.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.ok(session.some((l) => l.isMeta === true && l.message?.content === 'Say exactly: tick'));
+    await c.done();
+  } finally {
+    rmSync(config, { recursive: true, force: true });
+  }
+});
+
+test('cron: with CLAUDE_CODE_DISABLE_CRON=1 the CLI has no such tool', async () => {
+  const c = chat({ CLAUDE_CODE_DISABLE_CRON: '1' });
+  c.say('cron: in 1 | Say exactly: tick');
+  const result = await c.next((e) => e.type === 'user' && e.message.content[0]?.type === 'tool_result');
+  assert.equal(result.message.content[0].is_error, true);
+  await c.done();
+});
+
+test('monitor: an event opens a turn whose result carries the task-notification origin, and the session file has its line', async () => {
+  const config = mkdtempSync(join(tmpdir(), 'claudio-fake-cli-config-'));
+  try {
+    const c = chat({ CLAUDIO_FAKE_CLI_TRANSCRIPT: '1', CLAUDE_CONFIG_DIR: config });
+    c.say('monitor: 1 | Tick counter | tick 1\nsay: Watching.');
+    await c.next((e) => e.type === 'result');
+    assert.equal(text(await c.next((e) => e.type === 'assistant', 4000)), 'Saw: tick 1');
+    assert.deepEqual((await c.next((e) => e.type === 'result')).origin, { kind: 'task-notification', producer: 'session-task' });
+    const session = readFileSync(join(config, 'projects', c.dir.replace(/[^a-zA-Z0-9]/g, '-'), 'fake-session.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const line = session.find((l) => l.origin?.kind === 'task-notification');
+    assert.match(line?.message?.content ?? '', /<event>tick 1<\/event>/);
+    await c.done();
+  } finally {
+    rmSync(config, { recursive: true, force: true });
+  }
 });
