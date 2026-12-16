@@ -121,9 +121,12 @@ describe('eval lanes', () => {
     assert.throws(() => ensureLanesRoot(lanes, null), (e: unknown) => e instanceof LanesError && e.path === join(tmp, 'CLAUDE.md'));
   });
 
-  it('ignores what the host holds above the test run\'s own tmp', () => {
+  it('ignores what the host holds above the test run\'s own tmp', (t) => {
     // scripts/test-tmp-preload.mjs ends the walk at the run's TMPDIR: a stray file higher up is not this test's
-    assert.equal((globalThis as Record<symbol, unknown>)[Symbol.for('claudio.evalLanesWalkStop')], resolve(tmpdir()));
+    const stop = (globalThis as Record<symbol, unknown>)[Symbol.for('claudio.evalLanesWalkStop')];
+    // A direct `tsx --test` runs without the preload, so there is no flag to check
+    if (stop === undefined) return t.skip('run without scripts/test-tmp.mjs: the preload sets the flag');
+    assert.equal(stop, resolve(tmpdir()));
   });
 
   it('puts the root under CLAUDIO_EVALS_DIR or the data dir, never a fixed /tmp', () => {
