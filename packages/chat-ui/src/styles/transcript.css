@@ -1018,6 +1018,55 @@
   color: var(--text-faint);
 }
 
+/* A review's findings (`ReportFindings`): where each one is, then what it is and how it fails */
+.call-findings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  min-width: 0;
+}
+
+.call-findings li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.call-finding-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.call-finding-where code {
+  /* literal: a path and a line */
+  font-family: var(--mono);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.call-finding-kind {
+  color: var(--text-muted);
+}
+
+.call-finding-summary {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.call-finding-scenario {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .btn.call-more,
 .btn.call-raw {
   height: 26px;
@@ -1091,6 +1140,21 @@
 
 .streaming-thinking-label svg {
   color: var(--text-muted);
+}
+
+/* As `.shimmer` does (styles/motion.css): standing still, it is plain muted text */
+:root:is([data-motion='subtle'], [data-motion='off']) .streaming-thinking-label {
+  animation: none !important;
+  background: none;
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streaming-thinking-label {
+    animation: none;
+    background: none;
+    color: var(--text-muted);
+  }
 }
 
 @media (max-width: 900px) {
@@ -1246,8 +1310,16 @@
 .notice.is-interrupt .notice-icon,
 .notice.is-interrupt .notice-label,
 .notice.is-no-room .notice-icon,
-.notice.is-no-room .notice-label {
+.notice.is-no-room .notice-label,
+.notice.is-schedule-dropped .notice-icon,
+.notice.is-schedule-dropped .notice-label {
   color: var(--warn);
+}
+
+/* A scheduled turn's line says when it fired: the time stays on it, not only under the pointer */
+.notice.is-schedule .msg-time {
+  flex: none;
+  opacity: 1;
 }
 
 /* With something behind it, the line is the fold's trigger and keeps the same shape */
